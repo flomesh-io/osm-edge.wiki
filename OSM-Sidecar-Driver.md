@@ -1,13 +1,20 @@
 
+[Sidecar代理控制平面](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane)是OSM关键组件之一，**为sidecar提供持续的配置更新的服务，实现相应的sidecar规范的接口**。OSM的sidecar代理控制平面基于[Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane)实现，同envoy强绑定。引入sidecar驱动的概念，实现sidecar代理控制平面同Envoy解耦，提供更广泛的Sidecar接入能力。
 
-## **Sidecar驱动接口**
+![架构图](https://user-images.githubusercontent.com/95846930/175471277-30c65994-af30-4eef-ab15-f9ac1f9ace64.png)
+
+Sidecar代理控制平面仅负责sidecar驱动的生命周期的管理及接口适配，不再同sidecar直接交互；Sidecar厂商基于标准的sidecar驱动接口，参照自有的规范，实现sidecar驱动，为sidecar提供持续的配置更新的能力。
+
+
+
+## Sidecar驱动接口
 
  一个sidecar驱动需要实现**Driver**接口，以便同OSM的Injector和Controller集成。
 
 ```
 type Driver interface {
 	Patch(ctx context.Context, pod *corev1.Pod) ([]*corev1.Secret, error)
-	Start(ctx context.Context, port int, cert *certificate.Certificate) (ProxyServer, error)
+	Start(ctx context.Context, port int, cert *certificate.Certificate) (health.Probes, error)
 }
 ```
 
@@ -17,7 +24,7 @@ type Driver interface {
 
 - [ ] 1.注入初始化容器，为sidecar配置网络相关规则，例如网络流量的转发
 
-- [ ] 2.注入sidecar容器，配置sidecar配置文件的挂载卷，健康检查等
+- [ ] 2.注入sidecar容器，设置sidecar配置文件的挂载卷，健康检查等
 
 这个方法所需要的信息被封装到**InjectorContext**上下文中:
 
@@ -50,7 +57,7 @@ OSM Controller启动时调用这个**Start**方法，这个方法需实现：
 
 - [ ] 1.一个sidecar proxy控制平面服务，将相关SMI的流量策略封装成sidecar需要的格式
 
-- [ ] 2.方法返回一个**ProxyServer**对象，ProxyServer对象中方法被健康检查及DebugServer调用
+- [ ] 2.方法返回健康检查对象
 
 这个方法所需要的信息被封装到**ControllerContext**上下文中:
 
@@ -58,48 +65,21 @@ OSM Controller启动时调用这个**Start**方法，这个方法需实现：
 type ControllerContext struct {
 	context.Context
 
-	OsmNamespace string
-	Configurator configurator.Configurator
-	MeshCatalog  catalog.MeshCataloger
-	CertManager  certificate.Manager
-	MsgBroker    *messaging.Broker
-	CancelFunc   func()
-	Stop         chan struct{}
-}
-```
-
-#### **ProxyServer**
-
-```
-// ProxyServer is the return of Driver.Start, provides methods for Probes and Debugger
-type ProxyServer interface {
-	health.Probes
-	ProxyDebugger
-}
-
-// ProxyDebugger is implemented by a sidecar driver to provide handlers for integrating with OSM DebuggerServer
-type ProxyDebugger interface {
-	GetDebugHandlers() map[string]http.Handler
-}
-
-// HealthProbes is to serve as an indication whether the given healthProbe has been rewritten
-type HealthProbes struct {
-	liveness, readiness, startup *HealthProbe
-}
-
-// HealthProbe is an API endpoint to indicate the current status of the server.
-type HealthProbe struct {
-	path      string
-	port      int32
-	http      bool
-	timeout   time.Duration
-	tcpSocket bool
+	OsmNamespace  string
+	KubeConfig    *rest.Config
+	Configurator  configurator.Configurator
+	MeshCatalog   catalog.MeshCataloger
+	CertManager   certificate.Manager
+	MsgBroker     *messaging.Broker
+	DebugHandlers map[string]http.Handler
+	CancelFunc    func()
+	Stop          chan struct{}
 }
 ```
 
 ### Context
 
-调用**Patch**和**Start**方法是，**InjectorContext**和**ControllerContext**会被**context.WithCancel**封装为**context.Context**:
+调用**Patch**和**Start**方法时，**context.WithCancel**将**InjectorContext**和**ControllerContext**封装为**context.Context**:
 
 ```
 background := driver.InjectorContext{
@@ -118,7 +98,7 @@ defer cancel()
 background.CancelFunc = cancel
 ```
 
-在sidecar驱动的实现中，则通过**InjectorCtxKey**和**ControllerCtxKey**获取：
+在sidecar驱动的实现中，通过**InjectorCtxKey**和**ControllerCtxKey**获取：
 
 ```
 parentCtx := ctx.Value(&driver.InjectorCtxKey)
@@ -142,9 +122,9 @@ ctrlCtx := parentCtx.(*driver.ControllerContext)
 
 ## **sidecar驱动适配**
 
-### 全局变量说明
+### 变量说明
 
-使用读写锁**driversMutex**，避免相同的sidecar驱动被重复加载；**engineDriver**保持当前正在被使用的sidecar驱动:
+map对象**drivers**作为sidecar驱动的对象容器；读写锁**driversMutex**确保操作**drivers**时线程安全；**engineDriver**保持当前正在被使用的sidecar驱动:
 
 ```
 var (
@@ -156,7 +136,7 @@ var (
 
 ### sidecar驱动注册
 
-**Register**方法，完成驱动的注册，禁止相同的驱动多次注册
+**Register**方法，完成驱动的注册，驱动多次注册会触发panic，驱动实现时要避免重复注册
 
 ```
 // Register makes a sidecar driver available by the provided name.
@@ -180,7 +160,7 @@ func Register(name string, driver driver.Driver) {
 #### Patch
 
 ```
-// Patch is an adapter method for driver.Patch
+// Patch is an adapter method for InjectorDriver.Patch
 func Patch(ctx context.Context, pod *corev1.Pod) ([]*corev1.Secret, error) {
 	driversMutex.RLock()
 	defer driversMutex.RUnlock()
@@ -194,8 +174,8 @@ func Patch(ctx context.Context, pod *corev1.Pod) ([]*corev1.Secret, error) {
 #### Start
 
 ```
-// Start is an adapter method for driver.Start
-func Start(ctx context.Context, port int, cert *certificate.Certificate) (driver.ProxyServer, error) {
+// Start is an adapter method for ControllerDriver.Start
+func Start(ctx context.Context, port int, cert *certificate.Certificate) (health.Probes, error) {
 	driversMutex.RLock()
 	defer driversMutex.RUnlock()
 	if engineDriver == nil {
@@ -227,9 +207,35 @@ func InitDriver(driverName string) error {
 
 ## sidecar驱动实现
 
-### [Envoy](https://github.com/flomesh-io/osm-edge/tree/main/pkg/sidecar/providers/envoy/driver)
+### [Envoy 驱动实现](https://github.com/flomesh-io/osm-edge/tree/main/pkg/sidecar/providers/envoy/driver)
 
-### [Pipy](https://github.com/flomesh-io/osm-edge/tree/main/pkg/sidecar/providers/pipy/driver)
+### [Pipy 驱动实现](https://github.com/flomesh-io/osm-edge/tree/main/pkg/sidecar/providers/pipy/driver)
+
+### 驱动同DebugServer集成
+
+在驱动的**Start**方法中，可以通过**ControllerContext**.**DebugHandlers**丰富**DebugServer**的调试功能
+
+```
+// EnvoySidecarDriver is the envoy sidecar driver
+type EnvoySidecarDriver struct {
+	ctx *driver.ControllerContext
+}
+
+// Start is the implement for ControllerDriver.Start
+func (sd EnvoySidecarDriver) Start(ctx context.Context, port int, cert *certificate.Certificate) (health.Probes, error) {
+	parentCtx := ctx.Value(&driver.ControllerCtxKey)
+	if parentCtx == nil {
+		return nil, errors.New("missing Controller Context")
+	}
+	ctrlCtx := parentCtx.(*driver.ControllerContext)
+	...
+
+	ctrlCtx.DebugHandlers["/debug/proxy"] = sd.getProxies(proxyRegistry)
+	ctrlCtx.DebugHandlers["/debug/xds"] = sd.getXDSHandler(xdsServer)
+
+	...
+}
+```
 
 ## sidecar驱动使用
 
@@ -244,28 +250,21 @@ import (
 )
 ```
 
-引用时，即完成sidecar驱动的自动注册
+驱动实现时，可以通过在**init**方法中注册驱动，实现驱动的引用即注册功能
 
 ```
 const (
 	driverName = `pipy`
 )
 
-var (
-	driverMutex sync.RWMutex
-)
-
 func init() {
-	driverMutex.Lock()
-	defer driverMutex.Unlock()
-
-	if !sidecar.Exists(driverName) {
-		sidecar.Register(driverName, new(PipySidecarDriver))
-	}
+	sidecar.Register(driverName, new(PipySidecarDriver))
 }
 ```
 
 ### Init
+
+根据**MeshConfig**中的**sidecarClass**，启用相应的sidecar驱动
 
 ```
 cfg := configurator.NewConfigurator(...)
@@ -321,83 +320,36 @@ func main() {
 	...
 
 	background := driver.ControllerContext{
-		OsmNamespace: osmNamespace,
-		Configurator: cfg,
-		MeshCatalog:  meshCatalog,
-		CertManager:  certManager,
-		MsgBroker:    msgBroker,
-		Stop:         stop,
+		OsmNamespace:  osmNamespace,
+		KubeConfig:    kubeConfig,
+		Configurator:  cfg,
+		MeshCatalog:   meshCatalog,
+		CertManager:   certManager,
+		MsgBroker:     msgBroker,
+		DebugHandlers: make(map[string]http.Handler),
+		Stop:          stop,
 	}
 	ctx, cancel := context.WithCancel(&background)
 	defer cancel()
 	background.CancelFunc = cancel
 
 	// Create and start the sidecar proxy service
-	proxyServer, err := sidecar.Start(ctx, constants.ProxyServerPort, proxyServiceCert)
+	healthProbes, err := sidecar.Start(ctx, constants.ProxyServerPort, proxyServiceCert)
 	if err != nil {
 		events.GenericEventRecorder().FatalEvent(err, events.InitializationError, "Error initializing proxy control server")
 	}
 
 	...
 	// Health/Liveness probes
-	funcProbes := []health.Probes{proxyServer, smi.HealthChecker{DiscoveryClient: clientset.Discovery()}}
+	funcProbes := []health.Probes{healthProbes, smi.HealthChecker{DiscoveryClient: clientset.Discovery()}}
 	...
 
 	// Create DebugServer and start its config event listener.
 	// Listener takes care to start and stop the debug server as appropriate
-	proxyRegistry, ok := proxyServer.(sidecar.ProxyRegistry)
-	if !ok {
-		log.Warn().Msgf("Warn %s not implemented sidecar.ProxyRegistry interface", reflect.TypeOf(proxyServer).String())
-	}
-	debugConfig := debugger.NewDebugConfig(certDebugger, proxyServer, meshCatalog, proxyRegistry, kubeConfig, kubeClient, cfg, k8sClient, msgBroker)
-	go debugConfig.StartDebugServerConfigListener(stop)
+	debugConfig := debugger.NewDebugConfig(certDebugger, meshCatalog, kubeConfig, kubeClient, cfg, k8sClient, msgBroker)
+	go debugConfig.StartDebugServerConfigListener(background.DebugHandlers, stop)
 
 	...
-}
-```
-
-### ProxyDebugger
-
-**GetDebugHandlers**方法返回的**map[string]http.Handler**，增加**/debug**前缀后被注册
-
-```
-// GetHandlers implements DebugConfig interface and returns the rest of URLs and the handling functions.
-func (ds DebugConfig) GetHandlers() map[string]http.Handler {
-	handlers := map[string]http.Handler{
-		"/debug/certs":         ds.getCertHandler(),
-		"/debug/proxy":         ds.getProxies(),
-		"/debug/policies":      ds.getSMIPoliciesHandler(),
-		"/debug/config":        ds.getOSMConfigHandler(),
-		"/debug/namespaces":    ds.getMonitoredNamespacesHandler(),
-		"/debug/feature-flags": ds.getFeatureFlags(),
-
-		// Pprof handlers
-		"/debug/pprof/":        http.HandlerFunc(pprof.Index),
-		"/debug/pprof/cmdline": http.HandlerFunc(pprof.Cmdline),
-		"/debug/pprof/profile": http.HandlerFunc(pprof.Profile),
-		"/debug/pprof/symbol":  http.HandlerFunc(pprof.Symbol),
-		"/debug/pprof/trace":   http.HandlerFunc(pprof.Trace),
-	}
-
-	if ds.proxyDebugger != nil {
-		proxyDebugHandlers := ds.proxyDebugger.GetDebugHandlers()
-		if len(proxyDebugHandlers) > 0 {
-			for path, handler := range proxyDebugHandlers {
-				if len(path) > 0 && handler != nil {
-					if strings.HasPrefix(path, "/") {
-						handlers["/debug"+path] = handler
-					} else {
-						handlers["/debug/"+path] = handler
-					}
-				}
-			}
-		}
-	}
-
-	// provides an index of the available /debug endpoints
-	handlers["/debug"] = ds.getDebugIndex(handlers)
-
-	return handlers
 }
 ```
 
@@ -411,7 +363,7 @@ func (ds DebugConfig) GetHandlers() map[string]http.Handler {
 
 ## OSM API调整
 
-**SidecarSpec**增加**SidecarClass**和**SidecarDriverSpec**；**SidecarClass**指明默认使用的sidecar驱动
+**SidecarSpec**增加**SidecarClass**和**SidecarDriverSpec**；**SidecarClass**指定默认使用的sidecar驱动
 
 ```
 // SidecarDriverSpec is the type to represent OSM's sidecar driver define.
@@ -421,8 +373,19 @@ type SidecarDriverSpec struct {
 	// SidecarClass defines the class used for the proxy sidecar.
 	SidecarClass string `json:"sidecarClass,omitempty"`
 
+	// SidecarImage defines the container image used for the proxy sidecar.
+	SidecarImage string `json:"sidecarImage,omitempty"`
+
+	// SidecarWindowsImage defines the windows container image used for the proxy sidecar.
+	SidecarWindowsImage string `json:"SidecarImageWindowsImage,omitempty"`
+
+	// InitContainerImage defines the container image used for the init container injected to meshed pods.
+	InitContainerImage string `json:"initContainerImage,omitempty"`
+
 	// SidecarDrivers defines the sidecar supported.
 	SidecarDrivers []SidecarDriverSpec `json:"sidecarDrivers,omitempty"`
+	
+	...
 }
 ```
 
@@ -437,8 +400,16 @@ type SidecarDriverSpec struct {
 ### values.yaml
 
 ```
+osm:
+  ...
+  
   # -- The class of the OSM Sidecar
   sidecarClass: pipy
+  # -- Sidecar image for Linux workloads
+  sidecarImage: flomesh/pipy-nightly:latest
+  # -- Sidecar image for Windows workloads
+  sidecarWindowsImage: flomesh/pipy-windows-nightly:latest
+  # -- Sidecar drivers supported by osm
   sidecarDrivers:
     - sidecarName: pipy
       # -- Sidecar image for Linux workloads
@@ -450,6 +421,30 @@ type SidecarDriverSpec struct {
       sidecarImage: envoyproxy/envoy:v1.19.3
       # -- Sidecar image for Windows workloads
       sidecarWindowsImage: envoyproxy/envoy-windows:latest
+   ...
+```
+
+**osm**下的**sidecarImage**、**sidecarWindowsImage**使用的优先级高于**osm**.**sidecarDrivers**下的**sidecarImage**、**sidecarWindowsImage**。如果**osm**下的**sidecarImage**、**sidecarWindowsImage**未设置，则通过**sidecarClass**获取相应驱动下的**sidecarImage**、**sidecarWindowsImage**设置的镜像。该逻辑的代码实现如下:
+
+```
+// GetSidecarImage returns the sidecar image
+func (c *client) GetSidecarImage() string {
+	image := c.getMeshConfig().Spec.Sidecar.SidecarImage
+	if len(image) == 0 {
+		sidecarClass := c.getMeshConfig().Spec.Sidecar.SidecarClass
+		sidecarDrivers := c.getMeshConfig().Spec.Sidecar.SidecarDrivers
+		for _, sidecarDriver := range sidecarDrivers {
+			if strings.EqualFold(strings.ToLower(sidecarClass), strings.ToLower(sidecarDriver.SidecarName)) {
+				image = sidecarDriver.SidecarImage
+				break
+			}
+		}
+	}
+	if len(image) == 0 {
+		image = os.Getenv("OSM_DEFAULT_SIDECAR_IMAGE")
+	}
+	return image
+}
 ```
 
 ### preset-mesh-config.yaml
@@ -474,3 +469,4 @@ data:
       ...
     }
 ```
+
