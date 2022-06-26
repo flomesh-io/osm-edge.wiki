@@ -5,7 +5,7 @@
 
 Sidecar代理控制平面仅负责Sidecar驱动的生命周期的管理及接口适配，不再同Sidecar直接交互；Sidecar厂商基于标准的Sidecar驱动接口，参照自有的规范，实现Sidecar驱动，为Sidecar提供持续的配置更新的能力。
 
-![Sidecar驱动生命周期](https://user-images.githubusercontent.com/95846930/175821453-56a3daa5-0bca-4d8c-9622-51139581954a.png)
+![Sidecar驱动生命周期](https://user-images.githubusercontent.com/95846930/175821540-9b7326ac-41e4-4f8e-b23d-bc6b0a5bb7c8.png)
 
 ## Sidecar驱动接口
 
