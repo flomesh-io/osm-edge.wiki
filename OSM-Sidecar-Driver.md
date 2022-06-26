@@ -1,3 +1,5 @@
+
+
 [Sidecar代理控制平面](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane)是OSM关键组件之一，**为sidecar提供持续的配置更新的服务，实现相应的sidecar规范的接口**。OSM的Sidecar代理控制平面基于[Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane)实现，同envoy强绑定。引入Sidecar驱动的概念，实现Sidecar代理控制平面同Envoy解耦，提供更广泛的Sidecar接入能力。
 
 ![架构图](https://user-images.githubusercontent.com/95846930/175471277-30c65994-af30-4eef-ab15-f9ac1f9ace64.png)
@@ -144,7 +146,7 @@ ctrlCtx := parentCtx.(*driver.ControllerContext)
 
 [pkg/sidecar/driver/types.go](https://github.com/flomesh-io/osm-edge/blob/main/pkg/sidecar/driver/types.go)
 
-## **sidecar驱动适配**
+## Sidecar驱动适配**
 
 ### 变量说明
 
@@ -229,7 +231,7 @@ func InitDriver(driverName string) error {
 
 [pkg/sidecar/adapter.go](https://github.com/flomesh-io/osm-edge/blob/main/pkg/sidecar/adapter.go)
 
-## sidecar驱动实现
+## Sidecar驱动实现
 
 ### [Envoy 驱动实现](https://github.com/flomesh-io/osm-edge/tree/main/pkg/sidecar/providers/envoy/driver)
 
@@ -261,7 +263,7 @@ func (sd EnvoySidecarDriver) Start(ctx context.Context) (health.Probes, error) {
 }
 ```
 
-## sidecar驱动使用
+## Sidecar驱动使用
 
 ### Register
 
@@ -492,3 +494,4 @@ data:
       ...
     }
 ```
+
