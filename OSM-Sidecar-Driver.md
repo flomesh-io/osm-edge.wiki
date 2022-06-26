@@ -1,30 +1,49 @@
-
-[Sidecar代理控制平面](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane)是OSM关键组件之一，**为sidecar提供持续的配置更新的服务，实现相应的sidecar规范的接口**。OSM的sidecar代理控制平面基于[Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane)实现，同envoy强绑定。引入sidecar驱动的概念，实现sidecar代理控制平面同Envoy解耦，提供更广泛的Sidecar接入能力。
+[Sidecar代理控制平面](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane)是OSM关键组件之一，**为sidecar提供持续的配置更新的服务，实现相应的sidecar规范的接口**。OSM的Sidecar代理控制平面基于[Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane)实现，同envoy强绑定。引入Sidecar驱动的概念，实现Sidecar代理控制平面同Envoy解耦，提供更广泛的Sidecar接入能力。
 
 ![架构图](https://user-images.githubusercontent.com/95846930/175471277-30c65994-af30-4eef-ab15-f9ac1f9ace64.png)
 
-Sidecar代理控制平面仅负责sidecar驱动的生命周期的管理及接口适配，不再同sidecar直接交互；Sidecar厂商基于标准的sidecar驱动接口，参照自有的规范，实现sidecar驱动，为sidecar提供持续的配置更新的能力。
+Sidecar代理控制平面仅负责Sidecar驱动的生命周期的管理及接口适配，不再同Sidecar直接交互；Sidecar厂商基于标准的Sidecar驱动接口，参照自有的规范，实现Sidecar驱动，为Sidecar提供持续的配置更新的能力。
 
-
+![Sidecar驱动生命周期](https://user-images.githubusercontent.com/95846930/175821021-c797d418-28e3-48a1-b991-6d4694e6bd05.png)
 
 ## Sidecar驱动接口
 
- 一个sidecar驱动需要实现**Driver**接口，以便同OSM的Injector和Controller集成。
+ 一个Sidecar驱动需要实现**Driver**接口，以便同OSM的Injector和Controller集成。
 
 ```
+// Driver is an interface that must be implemented by a sidecar driver.
+// Patch method is invoked by osm-injector and Start method is invoked by osm-controller
 type Driver interface {
-	Patch(ctx context.Context, pod *corev1.Pod) ([]*corev1.Secret, error)
-	Start(ctx context.Context, port int, cert *certificate.Certificate) (health.Probes, error)
+	Patch(ctx context.Context) error
+	Start(ctx context.Context) (health.Probes, error)
+}
+```
+
+**Start**方法返回Sidecar驱动健康检查的探针。
+
+```
+// HealthProbes is to serve as an indication how to probe the sidecar driver's health status
+type HealthProbes struct {
+	liveness, readiness, startup *HealthProbe
+}
+
+// HealthProbe is an API endpoint to indicate the current status of the sidecar driver.
+type HealthProbe struct {
+	path      string
+	port      int32
+	http      bool
+	timeout   time.Duration
+	tcpSocket bool
 }
 ```
 
 ### Patch
 
-当一个POD被部署时，OSM Injector启动时注册的webhook将为这个POD做注入配置，例如为sidecar创建证书，设置Labels、Annotations、Metrics等；然后webhook调用**Patch**方法, 这个方法需实现：
+当一个POD被部署时，OSM Injector启动时注册的webhook将为这个POD做注入配置，例如为Sidecar创建证书，设置Labels、Annotations、Metrics等；然后webhook调用**Patch**方法, 这个方法需实现：
 
-- [ ] 1.注入初始化容器，为sidecar配置网络相关规则，例如网络流量的转发
+- [ ] 1.注入初始化容器，为Sidecar配置网络相关规则，例如网络流量的转发
 
-- [ ] 2.注入sidecar容器，设置sidecar配置文件的挂载卷，健康检查等
+- [ ] 2.注入Sidecar容器，设置sidecar配置文件的挂载卷，健康检查等
 
 这个方法所需要的信息被封装到**InjectorContext**上下文中:
 
@@ -32,6 +51,7 @@ type Driver interface {
 type InjectorContext struct {
 	context.Context
 
+	Pod                          *corev1.Pod
 	MeshName                     string
 	OsmNamespace                 string
 	PodNamespace                 string
@@ -39,6 +59,7 @@ type InjectorContext struct {
 	ProxyCommonName              certificate.CommonName
 	ProxyUUID                    uuid.UUID
 	Configurator                 configurator.Configurator
+	KubeClient                   kubernetes.Interface
 	BootstrapCertificate         *certificate.Certificate
 	ContainerPullPolicy          corev1.PullPolicy
 	InboundPortExclusionList     []int
@@ -55,7 +76,7 @@ type InjectorContext struct {
 
 OSM Controller启动时调用这个**Start**方法，这个方法需实现：
 
-- [ ] 1.一个sidecar proxy控制平面服务，将相关SMI的流量策略封装成sidecar需要的格式
+- [ ] 1.一个Sidecar proxy控制平面服务，将相关SMI的流量策略封装成Sidecar需要的格式
 
 - [ ] 2.方法返回健康检查对象
 
@@ -65,15 +86,18 @@ OSM Controller启动时调用这个**Start**方法，这个方法需实现：
 type ControllerContext struct {
 	context.Context
 
-	OsmNamespace  string
-	KubeConfig    *rest.Config
-	Configurator  configurator.Configurator
-	MeshCatalog   catalog.MeshCataloger
-	CertManager   certificate.Manager
-	MsgBroker     *messaging.Broker
-	DebugHandlers map[string]http.Handler
-	CancelFunc    func()
-	Stop          chan struct{}
+	ProxyServerPort  int
+	ProxyServiceCert *certificate.Certificate
+	OsmNamespace     string
+	KubeConfig       *rest.Config
+	Configurator     configurator.Configurator
+	MeshCatalog      catalog.MeshCataloger
+	CertManager      certificate.Manager
+	MsgBroker        *messaging.Broker
+	DebugHandlers    map[string]http.Handler
+	CancelFunc       func()
+	Stop             chan struct {
+	}
 }
 ```
 
@@ -124,7 +148,7 @@ ctrlCtx := parentCtx.(*driver.ControllerContext)
 
 ### 变量说明
 
-map对象**drivers**作为sidecar驱动的对象容器；读写锁**driversMutex**确保操作**drivers**时线程安全；**engineDriver**保持当前正在被使用的sidecar驱动:
+map对象**drivers**作为sidecar驱动的对象容器；读写锁**driversMutex**确保操作**drivers**时线程安全；**engineDriver**保持当前正在被使用的Sidecar驱动:
 
 ```
 var (
@@ -136,7 +160,7 @@ var (
 
 ### sidecar驱动注册
 
-**Register**方法，完成驱动的注册，驱动多次注册会触发panic，驱动实现时要避免重复注册
+**Register**方法，完成驱动的注册，驱动多次注册会触发**panic**，驱动实现时要避免重复注册
 
 ```
 // Register makes a sidecar driver available by the provided name.
@@ -161,13 +185,13 @@ func Register(name string, driver driver.Driver) {
 
 ```
 // Patch is an adapter method for InjectorDriver.Patch
-func Patch(ctx context.Context, pod *corev1.Pod) ([]*corev1.Secret, error) {
+func Patch(ctx context.Context) error {
 	driversMutex.RLock()
 	defer driversMutex.RUnlock()
 	if engineDriver == nil {
-		return nil, errors.New("sidecar: unknown driver (forgotten init?)")
+		return errors.New("sidecar: unknown driver (forgot to init?)")
 	}
-	return engineDriver.Patch(ctx, pod)
+	return engineDriver.Patch(ctx)
 }
 ```
 
@@ -175,13 +199,13 @@ func Patch(ctx context.Context, pod *corev1.Pod) ([]*corev1.Secret, error) {
 
 ```
 // Start is an adapter method for ControllerDriver.Start
-func Start(ctx context.Context, port int, cert *certificate.Certificate) (health.Probes, error) {
+func Start(ctx context.Context) (health.Probes, error) {
 	driversMutex.RLock()
 	defer driversMutex.RUnlock()
 	if engineDriver == nil {
-		return nil, errors.New("sidecar: unknown driver (forgotten init?)")
+		return nil, errors.New("sidecar: unknown driver (forgot to init?)")
 	}
-	return engineDriver.Start(ctx, port, cert)
+	return engineDriver.Start(ctx)
 }
 ```
 
@@ -222,7 +246,7 @@ type EnvoySidecarDriver struct {
 }
 
 // Start is the implement for ControllerDriver.Start
-func (sd EnvoySidecarDriver) Start(ctx context.Context, port int, cert *certificate.Certificate) (health.Probes, error) {
+func (sd EnvoySidecarDriver) Start(ctx context.Context) (health.Probes, error) {
 	parentCtx := ctx.Value(&driver.ControllerCtxKey)
 	if parentCtx == nil {
 		return nil, errors.New("missing Controller Context")
@@ -239,7 +263,7 @@ func (sd EnvoySidecarDriver) Start(ctx context.Context, port int, cert *certific
 
 ## sidecar驱动使用
 
-### import
+### Register
 
 ```
 import (
@@ -262,13 +286,13 @@ func init() {
 }
 ```
 
-### Init
+### Install
 
-根据**MeshConfig**中的**sidecarClass**，启用相应的sidecar驱动
+根据**MeshConfig**中的**sidecarClass**，安装相应的sidecar驱动
 
 ```
 cfg := configurator.NewConfigurator(...)
-err = sidecar.InitDriver(cfg.GetSidecarClass())
+err = sidecar.InstallDriver(cfg.GetSidecarClass())
 if err != nil {
     events.GenericEventRecorder().FatalEvent(err, events.InitializationError, "Error creating sidecar driver")
 }
@@ -281,6 +305,7 @@ func (wh *mutatingWebhook) createPatch(pod *corev1.Pod, req *admissionv1.Admissi
 	...
 
 	background := driver.InjectorContext{
+		Pod:                          pod,
 		MeshName:                     wh.meshName,
 		OsmNamespace:                 wh.osmNamespace,
 		PodNamespace:                 namespace,
@@ -288,6 +313,7 @@ func (wh *mutatingWebhook) createPatch(pod *corev1.Pod, req *admissionv1.Admissi
 		ProxyCommonName:              cn,
 		ProxyUUID:                    proxyUUID,
 		Configurator:                 wh.configurator,
+		KubeClient:                   wh.kubeClient,
 		BootstrapCertificate:         bootstrapCertificate,
 		ContainerPullPolicy:          wh.osmContainerPullPolicy,
 		InboundPortExclusionList:     inboundPortExclusionList,
@@ -300,13 +326,8 @@ func (wh *mutatingWebhook) createPatch(pod *corev1.Pod, req *admissionv1.Admissi
 	ctx, cancel := context.WithCancel(&background)
 	defer cancel()
 
-	secrets, err := sidecar.Patch(ctx, pod)
-	if err != nil {
+	if err = sidecar.Patch(ctx); err != nil {
 		return nil, err
-	}
-
-	if len(secrets) > 0 {
-		...
 	}
 
 	return json.Marshal(makePatches(req, pod))
@@ -320,21 +341,23 @@ func main() {
 	...
 
 	background := driver.ControllerContext{
-		OsmNamespace:  osmNamespace,
-		KubeConfig:    kubeConfig,
-		Configurator:  cfg,
-		MeshCatalog:   meshCatalog,
-		CertManager:   certManager,
-		MsgBroker:     msgBroker,
-		DebugHandlers: make(map[string]http.Handler),
-		Stop:          stop,
+		ProxyServerPort:  constants.ProxyServerPort,
+		ProxyServiceCert: proxyServiceCert,
+		OsmNamespace:     osmNamespace,
+		KubeConfig:       kubeConfig,
+		Configurator:     cfg,
+		MeshCatalog:      meshCatalog,
+		CertManager:      certManager,
+		MsgBroker:        msgBroker,
+		DebugHandlers:    make(map[string]http.Handler),
+		Stop:             stop,
 	}
 	ctx, cancel := context.WithCancel(&background)
 	defer cancel()
 	background.CancelFunc = cancel
 
 	// Create and start the sidecar proxy service
-	healthProbes, err := sidecar.Start(ctx, constants.ProxyServerPort, proxyServiceCert)
+	healthProbes, err := sidecar.Start(ctx)
 	if err != nil {
 		events.GenericEventRecorder().FatalEvent(err, events.InitializationError, "Error initializing proxy control server")
 	}
@@ -469,4 +492,3 @@ data:
       ...
     }
 ```
-
