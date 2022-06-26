@@ -1,12 +1,11 @@
 
-
 [Sidecar代理控制平面](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane)是OSM关键组件之一，**为sidecar提供持续的配置更新的服务，实现相应的sidecar规范的接口**。OSM的Sidecar代理控制平面基于[Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane)实现，同envoy强绑定。引入Sidecar驱动的概念，实现Sidecar代理控制平面同Envoy解耦，提供更广泛的Sidecar接入能力。
 
 ![架构图](https://user-images.githubusercontent.com/95846930/175471277-30c65994-af30-4eef-ab15-f9ac1f9ace64.png)
 
 Sidecar代理控制平面仅负责Sidecar驱动的生命周期的管理及接口适配，不再同Sidecar直接交互；Sidecar厂商基于标准的Sidecar驱动接口，参照自有的规范，实现Sidecar驱动，为Sidecar提供持续的配置更新的能力。
 
-![Sidecar驱动生命周期](https://user-images.githubusercontent.com/95846930/175821021-c797d418-28e3-48a1-b991-6d4694e6bd05.png)
+![Sidecar驱动生命周期](https://user-images.githubusercontent.com/95846930/175821453-56a3daa5-0bca-4d8c-9622-51139581954a.png)
 
 ## Sidecar驱动接口
 
