@@ -1,4 +1,3 @@
-
 [Sidecar代理控制平面](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane)是OSM关键组件之一，**为sidecar提供持续的配置更新的服务，实现相应的sidecar规范的接口**。OSM的Sidecar代理控制平面基于[Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane)实现，同envoy强绑定。引入Sidecar驱动的概念，实现Sidecar代理控制平面同Envoy解耦，提供更广泛的Sidecar接入能力。
 
 ![架构图](https://user-images.githubusercontent.com/95846930/175471277-30c65994-af30-4eef-ab15-f9ac1f9ace64.png)
@@ -87,7 +86,7 @@ OSM Controller启动时调用这个**Start**方法，这个方法需实现：
 type ControllerContext struct {
 	context.Context
 
-	ProxyServerPort  int
+	ProxyServerPort  uint32
 	ProxyServiceCert *certificate.Certificate
 	OsmNamespace     string
 	KubeConfig       *rest.Config
@@ -342,7 +341,7 @@ func main() {
 	...
 
 	background := driver.ControllerContext{
-		ProxyServerPort:  constants.ProxyServerPort,
+		ProxyServerPort:  cfg.GetProxyServerPort(),
 		ProxyServiceCert: proxyServiceCert,
 		OsmNamespace:     osmNamespace,
 		KubeConfig:       kubeConfig,
@@ -437,14 +436,20 @@ osm:
   sidecarDrivers:
     - sidecarName: pipy
       # -- Sidecar image for Linux workloads
-      sidecarImage: flomesh/pipy:latest
+      sidecarImage: flomesh/pipy-nightly:latest
       # -- Sidecar image for Windows workloads
       sidecarWindowsImage: flomesh/pipy-windows-nightly:latest
+      # -- Remote destination port on which the Discovery Service listens for new connections from Sidecars.
+      proxyServerPort: 6060
+      # -- Disabled or enable MTLS
+      sidecarDisabledMTLS: false
     - sidecarName: envoy
       # -- Sidecar image for Linux workloads
       sidecarImage: envoyproxy/envoy:v1.19.3
       # -- Sidecar image for Windows workloads
       sidecarWindowsImage: envoyproxy/envoy-windows:latest
+      # -- Remote destination port on which the Discovery Service listens for new connections from Sidecars.
+      proxyServerPort: 15128
    ...
 ```
 
@@ -493,4 +498,3 @@ data:
       ...
     }
 ```
-
