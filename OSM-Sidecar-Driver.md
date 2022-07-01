@@ -410,6 +410,26 @@ type SidecarDriverSpec struct {
 	
 	...
 }
+
+type SidecarDriverSpec struct {
+	// SidecarName defines the name of the sidecar driver.
+	SidecarName string `json:"sidecarName,omitempty"`
+
+	// SidecarImage defines the container image used for the proxy sidecar.
+	SidecarImage string `json:"sidecarImage,omitempty"`
+
+	// SidecarWindowsImage defines the windows container image used for the proxy sidecar.
+	SidecarWindowsImage string `json:"SidecarImageWindowsImage,omitempty"`
+
+	// InitContainerImage defines the container image used for the init container injected to meshed pods.
+	InitContainerImage string `json:"initContainerImage,omitempty"`
+
+	// ProxyServerPort is the port on which the Discovery Service listens for new connections from Sidecars
+	ProxyServerPort uint32 `json:"proxyServerPort"`
+
+	// SidecarDisabledMTLS defines whether mTLS is disabled.
+	SidecarDisabledMTLS bool `json:"sidecarDisabledMTLS"`
+}
 ```
 
 ### 参考实现
@@ -425,24 +445,17 @@ type SidecarDriverSpec struct {
 ```
 osm:
   ...
-  
-  # -- The class of the OSM Sidecar
+  # -- The class of the OSM Sidecar Driver
   sidecarClass: pipy
   # -- Sidecar image for Linux workloads
   sidecarImage: flomesh/pipy-nightly:latest
-  # -- Sidecar image for Windows workloads
-  sidecarWindowsImage: flomesh/pipy-windows-nightly:latest
   # -- Sidecar drivers supported by osm
   sidecarDrivers:
     - sidecarName: pipy
       # -- Sidecar image for Linux workloads
       sidecarImage: flomesh/pipy-nightly:latest
-      # -- Sidecar image for Windows workloads
-      sidecarWindowsImage: flomesh/pipy-windows-nightly:latest
       # -- Remote destination port on which the Discovery Service listens for new connections from Sidecars.
       proxyServerPort: 6060
-      # -- Disabled or enable MTLS
-      sidecarDisabledMTLS: false
     - sidecarName: envoy
       # -- Sidecar image for Linux workloads
       sidecarImage: envoyproxy/envoy:v1.19.3
