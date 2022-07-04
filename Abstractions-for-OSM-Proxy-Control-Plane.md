@@ -6,7 +6,7 @@ This proposal is to provide abstractions for OSM Proxy Control Plane component, 
 
 OSM [Sidecar Proxy Control Plane](https://release-v1-1.docs.openservicemesh.io/docs/overview/osm_components/#1-proxy-control-plane) is one of the core components and plays a key part in operating the service mesh. This component implements **the interfaces required by specific sidecar proxy** and provides **continuous configuration updates to sidecar proxies**. OSM current implementation of this key component is solely based on [Envoy’s go-control-plane xDS v3 API](https://github.com/envoyproxy/go-control-plane), thus having a **strong dependency** or **tight-coupling** on Envody (vendor-specific protocol and/or sidecar).
 
-And this is the key focus of this proposal is to provide:
+And key focus of this proposal is to provide:
 
 * Provide an abstraction (**Sidecar Driver** _Interface_)
 * Re-factor existing implementation to implement the abstraction and break the coupling.
