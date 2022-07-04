@@ -140,8 +140,6 @@ defer cancel()
 background.CancelFunc = cancel
 ```
 
-在sidecar驱动的实现中，通过**InjectorCtxKey**和**ControllerCtxKey**获取：
-
 Sidecar driver implementation can access `InjectorCtxKey` and `ControllerCtxKey` via:
 
 ```go
